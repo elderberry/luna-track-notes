@@ -1,0 +1,20 @@
+{
+  "name": "luna-track-notes",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Track Notes, a LUNA Add On: a note pad for each track, shown for the selected track",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "serve": "ua-builder serve",
+    "install-addon": "ua-builder install",
+    "pack": "ua-builder pack"
+  },
+  "devDependencies": {
+    "@uaudio/luna-builder-sdk": "file:.sdk",
+    "vite": "8.3.0",
+    "vitest": "5.0.1"
+  },
+  "license": "MIT"
+}

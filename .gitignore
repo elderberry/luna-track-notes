@@ -1,0 +1,6 @@
+node_modules/
+*.zip
+*.lunaaddon
+.DS_Store
+# Link to your local ua-luna-builder plugin folder (see README, "Develop")
+.sdk

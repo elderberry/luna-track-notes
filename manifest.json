@@ -1,0 +1,18 @@
+{
+    "package_name": "Track Notes",
+    "id": "se.strawberryhill.track-notes",
+    "title": "Track Notes",
+    "version": "0.1.0",
+    "manufacturer": "Strawberry Hill",
+    "description": "A note pad for every track. Write what to remember next time you work on a track; notes are saved in the session and each pad collapses and expands.",
+    "categories": ["Session Management","Workflow"],
+    "sdk_version": "3.1.2",
+    "min_luna_version": "3.1.2",
+    "engines": ["luna"],
+    "html": "index.html",
+    "target": "window",
+    "floating": true,
+    "show_with_session": true,
+    "width": 420,
+    "height": 640
+}
