@@ -1,12 +1,17 @@
 # Track Notes
 
-A LUNA Add On that gives every track its own note pad.
+A LUNA Add On that gives every track its own note pad, and the session one of its own.
 
 Select a track in LUNA and its note pad shows in the Track Notes window. Write what you want
 to remember next time you work on that track, for example "record the spoken word passage
 after the second chorus". Select several tracks and you get one pad for each.
 
+The band at the top of the window, under the session's name, is the session's own note pad,
+for what concerns the whole session: "mix is due Friday", "reference: the rough from May".
+It is there whichever track is selected.
+
 - **One note per track.** Notes belong to the track, not to a clip or a recording.
+- **One note for the session.** Always at the top, under the session's name.
 - **Follows the selection.** Only the selected track or tracks are shown.
 - **Collapse and expand.** Click a pad's header to fold it. A folded pad shows the first line
   of its note.
@@ -24,7 +29,7 @@ Requires LUNA 3.1.2 or later.
 
 ## Status
 
-Version 0.1.0 is an early release. It is tested against the SDK's mock engine (`npm test`),
+Version 0.2.0 adds the session's own note pad. It is still an early release. It is tested against the SDK's mock engine (`npm test`),
 but has had little use in real sessions yet. Please report problems as GitHub issues.
 
 ## Develop
@@ -54,7 +59,9 @@ npx ua-builder pack       # build track-notes.lunaaddon
 ```
 
 Notes are kept in session storage under the context `se.strawberryhill.track-notes.tracks`,
-one record per track id with the fields `text` and `collapsed`.
+one record per track id with the fields `text` and `collapsed`. The session's own note is the
+record `session`, with the same two fields, in the context
+`se.strawberryhill.track-notes.session`.
 
 ## License
 

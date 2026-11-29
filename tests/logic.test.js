@@ -120,6 +120,62 @@ describe('Track Notes', () => {
     expect(engine.requests.length).toBe(before);
   });
 
+  it('starts with an empty, expanded session note', async () => {
+    const { session } = await connected();
+    expect(notes.sessionNote(session)).toEqual({ text: '', collapsed: false, preview: '', hasNote: false });
+  });
+
+  it('saves the session note apart from the track notes', async () => {
+    const { engine, luna, session } = await connected();
+    await notes.setText(session, 'Vocal', 'Tune the bridge');
+    await notes.setSessionText(session, 'Mix is due Friday\nSend stems to the label');
+    await engine.settled();
+    await luna.settled();
+    expect(notes.sessionNote(session)).toMatchObject({
+      text: 'Mix is due Friday\nSend stems to the label',
+      preview: 'Mix is due Friday',
+      hasNote: true,
+    });
+    expect(notes.note(session, 'Vocal').text).toBe('Tune the bridge');
+    expect(engine.value(`/sessions/abc/storage/${notes.SESSION_CONTEXT}/${notes.SESSION_RECORD}`, 'text')).toBe(
+      'Mix is due Friday\nSend stems to the label',
+    );
+    // Nothing of the session note lands among the track notes, selected or not.
+    await select(engine, luna, session, ['Vocal', 'Bass', 'Drums']);
+    expect(notes.rows(session).map((r) => r.text)).toEqual(['Tune the bridge', '', '']);
+  });
+
+  it('is not confused by a track whose id is the session record name', async () => {
+    const engine = new Luna.MockEngine();
+    engine.addSession('abc', { name: 'Demo', tracks: [notes.SESSION_RECORD, 'Bass'] });
+    const { session } = await connected(engine);
+    await notes.setText(session, notes.SESSION_RECORD, 'a track note');
+    await notes.setSessionText(session, 'the session note');
+    await engine.settled();
+    expect(notes.note(session, notes.SESSION_RECORD).text).toBe('a track note');
+    expect(notes.sessionNote(session).text).toBe('the session note');
+  });
+
+  it('keeps the session note and its fold for the next visit', async () => {
+    const first = await connected();
+    await notes.setSessionText(first.session, 'Reference: the rough from May');
+    await notes.setSessionCollapsed(first.session, true);
+    await first.engine.settled();
+
+    const second = await connected(first.engine);
+    expect(notes.sessionNote(second.session)).toMatchObject({ text: 'Reference: the rough from May', collapsed: true });
+    await notes.setSessionCollapsed(second.session, false);
+    expect(notes.sessionNote(second.session).collapsed).toBe(false);
+  });
+
+  it('does not write the session note when nothing changed', async () => {
+    const { engine, session } = await connected();
+    await notes.setSessionText(session, 'same');
+    const before = engine.requests.length;
+    await notes.setSessionText(session, 'same');
+    expect(engine.requests.length).toBe(before);
+  });
+
   it('previews the first line that has text', () => {
     expect(notes.preview('\n  \n  Tune the bridge  \nmore')).toBe('Tune the bridge');
     expect(notes.preview('   ')).toBe('');

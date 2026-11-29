@@ -1,5 +1,5 @@
-// Track Notes: DOM wiring. Connects to LUNA, follows the focused session and shows the note
-// pad of each track selected in LUNA. logic.js reads and writes the notes; this file only renders and listens.
+// Track Notes: DOM wiring. Connects to LUNA, follows the focused session and shows the
+// session's own note at the top and, under it, the note pad of each track selected in LUNA. logic.js reads and writes the notes; this file only renders and listens.
 // Every listener returned by onChange is kept so it can be released when the session changes.
 
 const $ = (id) => document.getElementById(id);
@@ -9,10 +9,20 @@ let luna;
 let session;
 let releases = [];
 let trackReleases = [];
+// The session's own note is keyed by SESSION wherever a track's note is keyed by its track id.
+const SESSION = Symbol('session');
+let sessionPad;
+let sessionLoaded = false; // the bound session's notes are loaded, so its pad can be written in
 const pads = new Map(); // track id -> { el, name, preview, textarea }
-const pending = new Map(); // track id -> { timer, session, text }: typed but not yet saved
-const folding = new Map(); // track id -> collapsed: clicked but not yet saved
+const pending = new Map(); // key -> { timer, session, text }: typed but not yet saved
+const folding = new Map(); // key -> collapsed: clicked but not yet saved
 let saving = Promise.resolve();
+
+const padFor = (key) => (key === SESSION ? sessionPad : pads.get(key));
+const writeText = (bound, key, text) =>
+  key === SESSION ? TrackNotes.setSessionText(bound, text) : TrackNotes.setText(bound, key, text);
+const writeCollapsed = (bound, key, collapsed) =>
+  key === SESSION ? TrackNotes.setSessionCollapsed(bound, collapsed) : TrackNotes.setCollapsed(bound, key, collapsed);
 
 const releaseAll = (list) => {
   for (const u of list) u();
@@ -35,7 +45,7 @@ function saveNow(trackId) {
   if (!entry) return saving;
   clearTimeout(entry.timer);
   pending.delete(trackId);
-  return enqueue(() => TrackNotes.setText(entry.session, trackId, entry.text));
+  return enqueue(() => writeText(entry.session, trackId, entry.text));
 }
 
 function saveSoon(trackId, text) {
@@ -50,11 +60,11 @@ function saveAllNow() {
 
 /** Fold or unfold a pad at once and save it; until the save lands, render() keeps the click. */
 function setCollapsed(trackId, collapsed) {
-  const pad = pads.get(trackId);
+  const pad = padFor(trackId);
   if (pad) paintCollapsed(pad, collapsed, pad.textarea.value);
   folding.set(trackId, collapsed);
   const bound = session;
-  return enqueue(() => TrackNotes.setCollapsed(bound, trackId, collapsed)).then(() => {
+  return enqueue(() => writeCollapsed(bound, trackId, collapsed)).then(() => {
     if (folding.get(trackId) === collapsed) folding.delete(trackId);
   });
 }
@@ -75,6 +85,11 @@ function createPad(trackId) {
       <span class="preview"></span>
     </button>
     <textarea rows="3" spellcheck="true" placeholder="Notes for this track…"></textarea>`;
+  return wirePad(el, trackId);
+}
+
+/** Collect a pad's elements and make its header fold it and its text save itself. */
+function wirePad(el, key) {
   const pad = {
     el,
     head: el.querySelector('.head'),
@@ -85,16 +100,41 @@ function createPad(trackId) {
   };
   pad.head.onclick = () => {
     const collapsed = !el.classList.contains('collapsed');
-    setCollapsed(trackId, collapsed);
+    setCollapsed(key, collapsed);
     if (!collapsed) pad.textarea.focus();
   };
   pad.textarea.oninput = () => {
     fitHeight(pad.textarea);
     el.classList.toggle('has-note', pad.textarea.value.trim() !== '');
-    saveSoon(trackId, pad.textarea.value);
+    saveSoon(key, pad.textarea.value);
   };
-  pad.textarea.onblur = () => saveNow(trackId);
+  pad.textarea.onblur = () => saveNow(key);
   return pad;
+}
+
+/** Say what is going on in place of the session's name, with no note to write in. */
+function setStatus(text) {
+  sessionLoaded = false;
+  sessionPad.name.textContent = text;
+  sessionPad.el.classList.add('inactive');
+  sessionPad.el.classList.remove('collapsed', 'has-note');
+  sessionPad.head.disabled = true;
+  sessionPad.head.removeAttribute('aria-expanded');
+  sessionPad.preview.textContent = '';
+}
+
+/** The session's name and its own note. `fresh` replaces the text even while it has focus. */
+function renderSession(fresh = false) {
+  if (!sessionLoaded) return;
+  const pad = sessionPad;
+  const note = TrackNotes.sessionNote(session);
+  pad.name.textContent = session.name.value ?? session.uid;
+  pad.el.classList.remove('inactive');
+  pad.head.disabled = false;
+  const editing = !fresh && (document.activeElement === pad.textarea || pending.has(SESSION));
+  if (!editing && pad.textarea.value !== note.text) pad.textarea.value = note.text;
+  pad.el.classList.toggle('has-note', pad.textarea.value.trim() !== '');
+  paintCollapsed(pad, folding.get(SESSION) ?? note.collapsed, pad.textarea.value);
 }
 
 function paintCollapsed(pad, collapsed, text) {
@@ -105,8 +145,9 @@ function paintCollapsed(pad, collapsed, text) {
 }
 
 function render() {
+  renderSession();
   const root = $('tracks');
-  const rows = session ? TrackNotes.rows(session) : [];
+  const rows = session && sessionLoaded ? TrackNotes.rows(session) : [];
   const ids = new Set(rows.map((r) => r.id));
   for (const [id, pad] of pads) {
     if (!ids.has(id)) {
@@ -132,7 +173,7 @@ function render() {
     pad.el.classList.toggle('has-note', pad.textarea.value.trim() !== '');
     paintCollapsed(pad, folding.get(row.id) ?? row.collapsed, pad.textarea.value);
   });
-  $('empty').hidden = rows.length > 0 || !session;
+  $('empty').hidden = rows.length > 0 || !sessionLoaded;
   $('tools').hidden = rows.length < 2;
 }
 
@@ -158,23 +199,33 @@ async function bindSession() {
   releaseAll(releases);
   releaseAll(trackReleases);
   folding.clear();
+  const previous = sessionLoaded ? session : undefined;
   session = luna.sessions.current();
   if (!session) {
-    $('status').textContent = 'No session open';
+    setStatus('No session open');
     render();
     return;
   }
   const bound = session;
+  if (session !== previous) {
+    setStatus('Loading…');
+    render(); // the previous session's pads go while this one loads
+  }
   await session.ready();
   try {
     await TrackNotes.load(session);
   } catch (e) {
-    $('status').textContent = `This LUNA cannot store notes in the session (${e.code ?? e.message})`;
+    if (session === bound) setStatus(`This LUNA cannot store notes in the session (${e.code ?? e.message})`);
     return;
   }
   if (session !== bound) return; // the user switched sessions while this one was loading
-  $('status').textContent = session.name.value ?? session.uid;
-  releases.push(session.name.onChange(() => ($('status').textContent = session.name.value ?? session.uid)));
+  sessionLoaded = true;
+  renderSession(session !== previous);
+  const sessionStore = TrackNotes.sessionStore(session);
+  releases.push(session.name.onChange(render));
+  // The stored session note, for changes made by another open copy of this Add On.
+  releases.push(sessionStore.value(TrackNotes.SESSION_RECORD, 'text').onChange(render));
+  releases.push(sessionStore.value(TrackNotes.SESSION_RECORD, 'collapsed').onChange(render));
   releases.push(session.tracks.onChange(watchTracks));
   releases.push(session.context.selectionTracks.onChange(render));
   releases.push(session.context.lastSelectedTrack.onChange(render));
@@ -186,6 +237,7 @@ function setAllCollapsed(collapsed) {
 }
 
 async function connect() {
+  sessionPad = wirePad($('session'), SESSION);
   for (;;) {
     try {
       // Inside LUNA the page URL carries ?port=; in a browser this falls back to LUNA on
@@ -193,7 +245,7 @@ async function connect() {
       luna = await Luna.connect();
       break;
     } catch (e) {
-      $('status').textContent = e instanceof Luna.NotRunning ? 'Waiting for LUNA…' : e.message;
+      setStatus(e instanceof Luna.NotRunning ? 'Waiting for LUNA…' : e.message);
       await new Promise((r) => setTimeout(r, 1500));
     }
   }
@@ -204,7 +256,12 @@ async function connect() {
   luna.sessions.focused.onChange(bindSession);
   luna.sessions.items.onChange(bindSession);
   luna.status.onChange(() => {
-    if (luna.status.value === 'disconnected') $('status').textContent = 'Reconnecting…';
+    if (luna.status.value === 'disconnected') {
+      setStatus('Reconnecting…');
+      render();
+    } else if (luna.status.value === 'connected' && !sessionLoaded) {
+      bindSession();
+    }
   });
   $('collapse-all').onclick = () => setAllCollapsed(true);
   $('expand-all').onclick = () => setAllCollapsed(false);
@@ -214,7 +271,7 @@ async function connect() {
     if (document.visibilityState === 'hidden') saveAllNow();
   });
   window.addEventListener('resize', () => {
-    for (const pad of pads.values()) if (!pad.el.classList.contains('collapsed')) fitHeight(pad.textarea);
+    for (const pad of [sessionPad, ...pads.values()]) if (!pad.el.classList.contains('collapsed')) fitHeight(pad.textarea);
   });
   await bindSession();
 }

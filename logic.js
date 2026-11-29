@@ -4,11 +4,37 @@
 // another computer. One storage record per track (named by the track's id) with two fields:
 // `text` (the note) and `collapsed` (whether its pad is folded). Only the tracks selected in
 // LUNA are shown; every track keeps its own note.
+//
+// The session has one note of its own, for what concerns the whole session. It is a record
+// with the same two fields in a context of its own, so it can never be mistaken for a track's.
 
 const CONTEXT = 'se.strawberryhill.track-notes.tracks';
+const SESSION_CONTEXT = 'se.strawberryhill.track-notes.session';
+const SESSION_RECORD = 'session';
+
+/** Read one record as a note. A record that does not exist is empty text and expanded. */
+function readNote(store, record) {
+  const text = store.value(record, 'text').value;
+  const collapsed = store.value(record, 'collapsed').value;
+  return { text: typeof text === 'string' ? text : '', collapsed: collapsed === true };
+}
+
+/** Write one field of a record, creating it the first time. */
+async function writeField(store, record, field, value) {
+  const prop = store.value(record, field);
+  if (prop.value === value) return;
+  if (prop.value === undefined) {
+    // `add` keeps the value of a field that already exists, so check before leaving.
+    await store.add(record, field, value);
+    if (prop.value === value) return;
+  }
+  await store.set(record, field, value);
+}
 
 const TrackNotes = {
   CONTEXT,
+  SESSION_CONTEXT,
+  SESSION_RECORD,
 
   /** The storage context that holds every track's note. */
   store(session) {
@@ -17,15 +43,33 @@ const TrackNotes = {
 
   /** Fetch the stored notes. Call once per session before reading any. */
   async load(session) {
-    await TrackNotes.store(session).load();
+    await Promise.all([TrackNotes.store(session).load(), TrackNotes.sessionStore(session).load()]);
   },
 
   /** One track's note. A track without one has empty text and an expanded pad. */
   note(session, trackId) {
-    const store = TrackNotes.store(session);
-    const text = store.value(trackId, 'text').value;
-    const collapsed = store.value(trackId, 'collapsed').value;
-    return { text: typeof text === 'string' ? text : '', collapsed: collapsed === true };
+    return readNote(TrackNotes.store(session), trackId);
+  },
+
+  /** The storage context that holds the session's own note. */
+  sessionStore(session) {
+    return session.storage.context(SESSION_CONTEXT);
+  },
+
+  /** The session's own note, with what the page shows of it. */
+  sessionNote(session) {
+    const note = readNote(TrackNotes.sessionStore(session), SESSION_RECORD);
+    return { ...note, preview: TrackNotes.preview(note.text), hasNote: note.text.trim() !== '' };
+  },
+
+  /** Save the session's own note. */
+  async setSessionText(session, text) {
+    await writeField(TrackNotes.sessionStore(session), SESSION_RECORD, 'text', text);
+  },
+
+  /** Fold or unfold the session's own note. */
+  async setSessionCollapsed(session, collapsed) {
+    await writeField(TrackNotes.sessionStore(session), SESSION_RECORD, 'collapsed', collapsed);
   },
 
   /** The first non-empty line of a note, shown on a collapsed pad. */
@@ -71,27 +115,14 @@ const TrackNotes = {
     });
   },
 
-  /** Write one field of a track's record, creating it the first time. */
-  async write(session, trackId, field, value) {
-    const store = TrackNotes.store(session);
-    const prop = store.value(trackId, field);
-    if (prop.value === value) return;
-    if (prop.value === undefined) {
-      // `add` keeps the value of a field that already exists, so check before leaving.
-      await store.add(trackId, field, value);
-      if (prop.value === value) return;
-    }
-    await store.set(trackId, field, value);
-  },
-
   /** Save a track's note. */
   async setText(session, trackId, text) {
-    await TrackNotes.write(session, trackId, 'text', text);
+    await writeField(TrackNotes.store(session), trackId, 'text', text);
   },
 
   /** Fold or unfold a track's pad. */
   async setCollapsed(session, trackId, collapsed) {
-    await TrackNotes.write(session, trackId, 'collapsed', collapsed);
+    await writeField(TrackNotes.store(session), trackId, 'collapsed', collapsed);
   },
 
 };
